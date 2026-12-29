@@ -595,6 +595,7 @@ impl Explorer {
                 }),
                 cx,
             )
+            .into_any_element()
         });
 
         let mut row = div()

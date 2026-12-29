@@ -1324,8 +1324,7 @@ fn strip_opaque_black_margin(mut thumb: Thumbnail) -> Thumbnail {
         queue.push_back(c);
     }
     while let Some(ix) = queue.pop_front() {
-        let p = &mut thumb.rgba[ix * 4..ix * 4 + 4];
-        *p = [0, 0, 0, 0];
+        thumb.rgba[ix * 4..ix * 4 + 4].fill(0);
         let (x, y) = (ix % w, ix / w);
         let neighbors = [
             (x > 0).then(|| ix - 1),

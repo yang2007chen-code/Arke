@@ -100,7 +100,7 @@ pub(crate) struct Measured {
     pub(super) paper_width: Pixels,
     /// Full pane width including the preview pane. The top bar and context bar span it, so it
     /// decides which buttons collapse.
-    bar_width: Pixels,
+    pub(super) bar_width: Pixels,
     /// Whether and how wide the preview pane fits at this width.
     pub(super) fit: layout::Fit,
     /// The list's width; decides whether columns and the filter box collapse.

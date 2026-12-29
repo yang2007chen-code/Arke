@@ -1,5 +1,5 @@
 [package]
-# Custom Windows 11 build v2: native folder thumbnails + Win11 3-row command bar
+# Custom Windows 11 build v2.1: native folder thumbnails + Win11 3-row command bar
 name = "arke-app"
 description = "Arke: a fast file explorer for Windows (GPUI app and Windows integration)"
 version.workspace = true
