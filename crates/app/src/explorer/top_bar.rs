@@ -671,7 +671,9 @@ impl Explorer {
         };
         let search_state = self.search_box_state(window, cx);
         self.sync_search_placeholder(search_w, window, cx);
-        let search_box = self.render_filter_box(search_state, search_w, false, window, cx);
+        let search_box = self
+            .render_filter_box(search_state, search_w, false, window, cx)
+            .into_any_element();
 
         let nav_row = div()
             .id("win11-nav-row")
