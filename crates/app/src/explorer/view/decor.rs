@@ -560,6 +560,31 @@ impl Decoration {
         let arrow = self.link || self.shows_target();
         #[cfg(test)]
         self.drew_icon(icon, arrow);
+        if let ItemIcon::Own(own) = &self.icon {
+            let pic = own_visual(Arc::clone(own), image, icon, scale);
+            let badge = self
+                .app
+                .clone()
+                .and_then(|b| super::cells::thumb_app_badge(own, b, image, icon, scale));
+            let visual = match badge {
+                Some(badge) => div()
+                    .relative()
+                    .size(image)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(pic)
+                    .child(badge)
+                    .into_any_element(),
+                None => pic,
+            };
+            return if arrow {
+                with_link_badge(visual, image)
+            } else {
+                visual
+            };
+        }
         // How wide it is drawn, for the arrow in its corner.
         let side = match &self.icon {
             ItemIcon::OwnIcon(_) => image,

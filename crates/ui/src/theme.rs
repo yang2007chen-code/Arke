@@ -1298,8 +1298,8 @@ pub fn acrylic() -> bool {
 /// more of their own color for text to stay legible over it. The frame (sidebar and top bar) shows
 /// more of what is behind; the paper under the list keeps more of its color, since most of the
 /// text is there. Each is the lowest that keeps muted text at 4.5:1 over a mid-gray backdrop.
-const ACRYLIC_FRAME_COVER: f32 = 0.2;
-const ACRYLIC_PAPER_COVER: f32 = 0.42;
+const ACRYLIC_FRAME_COVER: f32 = 0.0;
+const ACRYLIC_PAPER_COVER: f32 = 0.14;
 
 /// The opacity of a layer over Acrylic, for one whose opacity over Mica is `mica`, covering
 /// `cover` of what Mica's layer leaves showing.

@@ -58,6 +58,7 @@ impl Sidebar {
         let (id, title) = section_id(section);
         let (cued, cue) = &self.section_cue;
         let glyph = heading_chevron(id, collapsed, (*cued == Some(section)).then_some(cue));
+        let is_this_pc = section == SidebarSection::ThisPc;
         let header = div()
             .id(id)
             .debug_selector(move || id.to_owned())
@@ -74,28 +75,67 @@ impl Sidebar {
             .items_center()
             .rounded(theme::r_8())
             .cursor_pointer()
-            // The chevron follows the title, so the heading's buttons keep the right edge and
-            // line up across sections whether or not the chevron shows.
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .child(section_label(id, section_icon(section), title))
-                    .child(
+            .when(is_this_pc, |d| d.hover(|s| s.bg(theme::wash())))
+            .map(|d| {
+                if is_this_pc {
+                    // Windows Explorer style: chevron on the left toggles expand/collapse,
+                    // clicking the "This PC" row itself opens the This PC drives overview.
+                    d.child(
                         div()
-                            .h(theme::h_row_side())
-                            .ml(-theme::s_4())
                             .flex()
                             .flex_none()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(
+                                div()
+                                    .id("this-pc-chevron")
+                                    .h(theme::h_row_side())
+                                    .pl(theme::s_4())
+                                    .pr(px(2.))
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(theme::r_4())
+                                    .hover(|s| s.bg(theme::wash()))
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        this.toggle_section(section, cx);
+                                    }))
+                                    .child(glyph),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
                             .items_center()
-                            .when(!collapsed, |d| {
-                                d.invisible().group_hover(id, gpui::Styled::visible)
-                            })
-                            .child(glyph),
-                    ),
-            )
+                            .child(section_label(id, section_icon(section), title)),
+                    )
+                } else {
+                    // The chevron follows the title, so the heading's buttons keep the right edge and
+                    // line up across sections whether or not the chevron shows.
+                    d.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .child(section_label(id, section_icon(section), title))
+                            .child(
+                                div()
+                                    .h(theme::h_row_side())
+                                    .ml(-theme::s_4())
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .when(!collapsed, |d| {
+                                        d.invisible().group_hover(id, gpui::Styled::visible)
+                                    })
+                                    .child(glyph),
+                            ),
+                    )
+                }
+            })
             .when(!buttons.is_empty(), |d| {
                 d.child(
                     div()
@@ -106,9 +146,23 @@ impl Sidebar {
                         .children(buttons),
                 )
             })
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.toggle_section(section, cx);
-            }))
+            .map(|d| {
+                if is_this_pc {
+                    d.on_click(self.on_window(|ws, e: &ClickEvent, window, cx| {
+                        ws.open_this_pc(e.modifiers().control, window, cx);
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        self.on_window(|ws, _: &MouseDownEvent, window, cx| {
+                            ws.open_this_pc(true, window, cx);
+                        }),
+                    )
+                } else {
+                    d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.toggle_section(section, cx);
+                    }))
+                }
+            })
             // Hide it, move it among the sections, or bring back a hidden one (#323, #387,
             // #465), as a right click elsewhere on the sidebar does.
             .on_mouse_down(

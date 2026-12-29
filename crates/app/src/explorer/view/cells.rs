@@ -517,6 +517,51 @@ pub(super) fn video_badge(
     )
 }
 
+/// Software corner badge overlaid in the bottom-right corner of a non-photo thumbnail (PSD, AI,
+/// PDF, Blender, Office, etc.), aligned to the contained thumbnail bounds like Windows Explorer's
+/// `TypeOverlay` corner badges.
+pub(super) fn thumb_app_badge(
+    frame: &RenderImage,
+    badge: Arc<RenderImage>,
+    side: Pixels,
+    icon: Pixels,
+    scale: f32,
+) -> Option<AnyElement> {
+    let frame_size = frame.size(0);
+    let (w, h) = (frame_size.width.0 as f32, frame_size.height.0 as f32);
+    if is_system_icon_image(frame_size.width.0, frame_size.height.0, icon, scale)
+        || h <= 0.
+        || side < theme::scaled_px(48.)
+    {
+        return None;
+    }
+    let side_px = f32::from(side);
+    let (band_x, band_y) = if w >= h {
+        (0., (side_px - side_px * h / w) / 2.)
+    } else {
+        ((side_px - side_px * w / h) / 2., 0.)
+    };
+    let mark = (side * 0.30)
+        .max(theme::scaled_px(20.))
+        .min(theme::scaled_px(36.));
+    let inset = px(2.);
+    Some(
+        div()
+            .debug_selector(|| "thumb-app-badge".to_owned())
+            .absolute()
+            .right(px(band_x) + inset)
+            .bottom(px(band_y) + inset)
+            .size(mark)
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme::r_4())
+            .shadow(theme::elev_tooltip())
+            .child(img(badge).size(mark).object_fit(ObjectFit::Contain))
+            .into_any_element(),
+    )
+}
+
 /// The default app's badge on Arke's own type icons (#280): its side as a share of the icon's,
 /// the corner the icons' letters keep clear of.
 const APP_BADGE_SHARE: f32 = 0.42;

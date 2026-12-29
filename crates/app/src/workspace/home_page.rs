@@ -239,6 +239,20 @@ impl Workspace {
         self.open_home_as(new_tab, new_tab, window, cx);
     }
 
+    /// Opens "This PC" (drives & network overview) when clicking the "This PC" row in the sidebar.
+    pub(super) fn open_this_pc(
+        &mut self,
+        new_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_home_as(new_tab, new_tab, window, cx);
+        if let Some(page) = self.home_here() {
+            page.view
+                .update(cx, |home, cx| home.set_this_pc_only(true, cx));
+        }
+    }
+
     /// Up from the root of `drive` (#878): Home opens in this tab, as the path bar's Home item
     /// opens it, with the keyboard on the card of the drive that was left, so a screen reader
     /// says where it landed.
@@ -290,6 +304,10 @@ impl Workspace {
             })
             .map(|p| p.owner.clone());
         if self.go_to_page(existing.as_ref(), window, cx) {
+            if let Some(page) = self.home_here() {
+                page.view
+                    .update(cx, |home, cx| home.set_this_pc_only(false, cx));
+            }
             return;
         }
         // A pinned tab keeps its folder: Home gets a tab of its own, as a folder does (#1558).

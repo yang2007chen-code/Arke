@@ -2175,6 +2175,9 @@ impl Shell for RemoteShell {
     fn app_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
         self.inner.app_icon(ext, px)
     }
+    fn thumb_badge_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
+        self.inner.thumb_badge_icon(ext, px)
+    }
     fn video_thumbnail(
         &self,
         path: &Path,

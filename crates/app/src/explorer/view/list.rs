@@ -813,8 +813,11 @@ impl Explorer {
         let keys: Vec<Option<MediaKey>> = items
             .enumerate()
             .map(|(k, ix)| {
-                if images.get(k).is_some_and(Option::is_some) {
-                    return None;
+                if let Some(Some(pic)) = images.get(k) {
+                    if pic.own_icon {
+                        return None;
+                    }
+                    return entries.get(ix).and_then(|e| MediaKey::thumb_badge(e, px));
                 }
                 entries.get(ix).and_then(|e| MediaKey::app_badge(e, px))
             })

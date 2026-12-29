@@ -146,6 +146,9 @@ pub(crate) enum MediaKind {
     /// corner (#280): one per extension and size, read by the system icon thread from Windows'
     /// associations only (no file of that type is read).
     AppBadge,
+    /// Overlay software badge drawn in the bottom-right corner of non-photo thumbnails
+    /// (PSD, AI, PDF, Blender, Office, etc.), honoring Windows `TypeOverlay` first.
+    ThumbBadge,
     /// The icon the user chose for a favorite (#1205), read from `path` at `px`
     /// (`media/chosen.rs`).
     Chosen,
@@ -828,6 +831,49 @@ impl MediaKey {
             !matches!(kind, FileKind::Folder | FileKind::Executable) && !wants_type_icon(entry);
         (arke_icon && !wants_system_icon(entry) && !entry.extension().is_empty())
             .then(|| Self::of_type(entry.extension(), MediaKind::AppBadge, px))
+    }
+
+    /// Key for the bottom-right software corner badge on non-photo thumbnails (PSD, AI, PDF,
+    /// Blender, Office, etc.), honoring Windows `TypeOverlay` and falling back to default app icon.
+    pub(crate) fn thumb_badge(entry: &Entry, px: u32) -> Option<Self> {
+        let ext = entry.extension();
+        if entry.is_dir_like() || ext.is_empty() {
+            return None;
+        }
+        let kind = arke_core::filetype::file_kind(entry);
+        if matches!(kind, FileKind::Folder | FileKind::Executable | FileKind::Video) {
+            return None;
+        }
+        let lower = ext.to_ascii_lowercase();
+        let plain_image = matches!(
+            lower.as_str(),
+            "png"
+                | "jpg"
+                | "jpeg"
+                | "jfif"
+                | "webp"
+                | "gif"
+                | "bmp"
+                | "ico"
+                | "cur"
+                | "avif"
+                | "heic"
+                | "heif"
+                | "jxl"
+                | "tif"
+                | "tiff"
+                | "tga"
+                | "dds"
+                | "dng"
+                | "raw"
+                | "cr2"
+                | "cr3"
+                | "nef"
+                | "arw"
+                | "orf"
+                | "rw2"
+        );
+        (!plain_image).then(|| Self::of_type(&lower, MediaKind::ThumbBadge, px))
     }
 
     /// An icon read from the file itself: a program's, a shortcut's, an icon file's. Not one that
@@ -1740,6 +1786,7 @@ impl MediaStore {
             let fs = Arc::clone(&services.fs);
             let tx = tx.clone();
             let app_icons = AppIcons::default();
+            let thumb_badges = AppIcons::default();
             let read_before = ReadVersions::default();
             let svg_renderer = cx.svg_renderer();
             // Two threads: a server that doesn't answer may hold one ([`network_share`]).
@@ -1766,6 +1813,10 @@ impl MediaStore {
                     MediaKind::AppBadge => key.type_icon_extension().and_then(|ext| {
                         let px = icon_request_px(key.px);
                         app_icons.get(ext, key.px, || shell.app_icon(ext, px))
+                    }),
+                    MediaKind::ThumbBadge => key.type_icon_extension().and_then(|ext| {
+                        let px = icon_request_px(key.px);
+                        thumb_badges.get(ext, key.px, || shell.thumb_badge_icon(ext, px))
                     }),
                     MediaKind::Chosen => chosen::look(
                         fs.as_ref(),
@@ -1952,6 +2003,7 @@ impl MediaStore {
                     MediaKind::SystemIcon
                     | MediaKind::FolderIcon
                     | MediaKind::AppBadge
+                    | MediaKind::ThumbBadge
                     | MediaKind::Chosen => self.icon_read(&key, cx),
                     MediaKind::Video => self.videos.acknowledge(&key),
                     MediaKind::Cloud => self.clouds.acknowledge(&key),
@@ -2059,6 +2111,7 @@ impl MediaStore {
                     MediaKind::SystemIcon
                         | MediaKind::FolderIcon
                         | MediaKind::AppBadge
+                        | MediaKind::ThumbBadge
                         | MediaKind::Chosen
                 )
             };
@@ -2714,6 +2767,7 @@ impl MediaStore {
                 MediaKind::SystemIcon
                 | MediaKind::FolderIcon
                 | MediaKind::AppBadge
+                | MediaKind::ThumbBadge
                 | MediaKind::Chosen => icons.push(key.clone()),
                 MediaKind::Video => videos.push(key.clone()),
                 MediaKind::Cloud => clouds.push(key.clone()),

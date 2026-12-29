@@ -1,4 +1,5 @@
 [package]
+# Custom Windows 11 build: ExplorerBlurMica-style acrylic, clickable This PC, thumbnail app badges
 name = "arke-app"
 description = "Arke: a fast file explorer for Windows (GPUI app and Windows integration)"
 version.workspace = true

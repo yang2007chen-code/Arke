@@ -1679,6 +1679,12 @@ pub(crate) trait Shell: Send + Sync + 'static {
         None
     }
 
+    /// Overlay badge icon drawn in the bottom-right corner of non-photo thumbnails (honoring
+    /// Windows `TypeOverlay` and falling back to associated app/default icon). Background thread.
+    fn thumb_badge_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
+        self.app_icon(ext, px)
+    }
+
     /// Windows' thumbnail of a video (a frame), fitted within `max_side`, made in a separate
     /// process. Background thread; may take seconds. `Ok(None)`: the file has none. `Err`: none
     /// could be asked for (the process can't start), which says nothing about the file.

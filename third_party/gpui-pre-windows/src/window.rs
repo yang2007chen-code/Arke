@@ -1242,17 +1242,22 @@ impl PlatformWindow for WindowsWindow {
                 set_window_composition_attribute(hwnd, Some((0, 0, 0, 0)), 4);
             }
             WindowBackgroundAppearance::MicaBackdrop => {
+                // Clear any prior SWCA Acrylic state before switching to DWM Mica.
+                set_window_composition_attribute(hwnd, None, 0);
                 // DWMSBT_MAINWINDOW => MicaBase
                 dwm_set_window_composition_attribute(hwnd, 2);
             }
             WindowBackgroundAppearance::MicaAltBackdrop => {
+                set_window_composition_attribute(hwnd, None, 0);
                 // DWMSBT_TABBEDWINDOW => MicaAlt
                 dwm_set_window_composition_attribute(hwnd, 4);
             }
-            // Arke: DWMSBT_TRANSIENTWINDOW => Acrylic. Like Mica, Windows shows it opaque while
-            // the window is inactive.
+            // Custom: use SetWindowCompositionAttribute Acrylic blur (ExplorerBlurMica style)
+            // instead of Windows' heavy opaque-leaning DWMSBT_TRANSIENTWINDOW, letting Arke's
+            // own theme layer control the exact dark-gray glass tint and transparency.
             WindowBackgroundAppearance::AcrylicBackdrop => {
-                dwm_set_window_composition_attribute(hwnd, 3);
+                dwm_set_window_composition_attribute(hwnd, 1);
+                set_window_composition_attribute(hwnd, Some((0, 0, 0, 1)), 4);
             }
         }
     }

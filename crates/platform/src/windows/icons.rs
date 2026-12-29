@@ -189,18 +189,9 @@ pub fn resource_icon(path: &Path, index: i32, px: u32) -> Option<Thumbnail> {
 /// Largest picture file a packaged app's icon is read from: its logos are a few kilobytes.
 const APP_LOGO_MAX: u64 = 1024 * 1024;
 
-/// The icon of the app that opens files of type `ext` (lowercase, no dot) by default, about `px`
-/// pixels wide, for the badge on Arke's own type icons (#280). Windows' associations name it
-/// (`ASSOCSTR_APPICONREFERENCE`, as Default apps shows the app): a program's icon is read from
-/// its file as data, as [`resource_icon`] does, and a packaged app's from the logo its package
-/// names (`@{…}`). Nothing of the app runs and no file of the type is read. `None` when no app is
-/// associated or its icon can't be read. Background thread.
-pub fn default_app_icon(ext: &str, px: u32) -> Option<Thumbnail> {
-    use windows::Win32::UI::Shell::ASSOCSTR_APPICONREFERENCE;
-    let _com = Com::init().ok()?;
-    let reference = association_string(ext, ASSOCSTR_APPICONREFERENCE)?;
+fn load_icon_reference(reference: &str, px: u32) -> Option<Thumbnail> {
     if reference.starts_with('@') {
-        let logo = crate::windows::text::resolve_indirect(&reference);
+        let logo = crate::windows::text::resolve_indirect(reference);
         if logo.is_empty() {
             return None;
         }
@@ -211,12 +202,87 @@ pub fn default_app_icon(ext: &str, px: u32) -> Option<Thumbnail> {
         let bytes = std::fs::read(logo).ok()?;
         return decode_thumbnail(&bytes, px.max(16)).ok();
     }
-    let (file, index) = split_icon_reference(&reference);
+    let (file, index) = split_icon_reference(reference);
     let file = crate::windows::shell_new::expand(file);
     if is_file_explorer(Path::new(&file)) {
         return None;
     }
     resource_icon(Path::new(&file), index, px)
+}
+
+/// Reads Windows Explorer's `TypeOverlay` registry value for `.ext` or its ProgID.
+/// - `Some(Some(reference))`: custom overlay icon configured (e.g. `ps_flush.ico,0`, `ai_flush.ico,0`).
+/// - `Some(None)`: explicitly set to empty string `""` (overlay suppressed).
+/// - `None`: no `TypeOverlay` value present; fall back to default app/type icon.
+fn type_overlay_reference(ext: &str) -> Option<Option<String>> {
+    use windows::Win32::System::Registry::HKEY_CLASSES_ROOT;
+    let dot_ext = format!(".{ext}");
+    if crate::windows::read_reg_raw(HKEY_CLASSES_ROOT, &dot_ext, "TypeOverlay").is_some() {
+        return Some(
+            crate::windows::read_reg_string(HKEY_CLASSES_ROOT, &dot_ext, "TypeOverlay")
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty()),
+        );
+    }
+    if let Some(prog_id) = crate::windows::read_reg_string(HKEY_CLASSES_ROOT, &dot_ext, "") {
+        let prog_id = prog_id.trim();
+        if !prog_id.is_empty()
+            && crate::windows::read_reg_raw(HKEY_CLASSES_ROOT, prog_id, "TypeOverlay").is_some()
+        {
+            return Some(
+                crate::windows::read_reg_string(HKEY_CLASSES_ROOT, prog_id, "TypeOverlay")
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty()),
+            );
+        }
+    }
+    None
+}
+
+/// The icon of the app that opens files of type `ext` (lowercase, no dot) by default, about `px`
+/// pixels wide, for the badge on Arke's own type icons (#280). Windows' associations name it
+/// (`ASSOCSTR_APPICONREFERENCE`, as Default apps shows the app): a program's icon is read from
+/// its file as data, as [`resource_icon`] does, and a packaged app's from the logo its package
+/// names (`@{…}`). Nothing of the app runs and no file of the type is read. `None` when no app is
+/// associated or its icon can't be read. Background thread.
+pub fn default_app_icon(ext: &str, px: u32) -> Option<Thumbnail> {
+    use windows::Win32::UI::Shell::ASSOCSTR_APPICONREFERENCE;
+    let _com = Com::init().ok()?;
+    let reference = association_string(ext, ASSOCSTR_APPICONREFERENCE)?;
+    load_icon_reference(&reference, px)
+}
+
+/// Bottom-right software overlay badge for non-photo thumbnails (PSD, AI, PDF, Blender, Office, etc.),
+/// honoring Windows' `TypeOverlay` registry icon first, then falling back to default app / type icon.
+pub fn thumbnail_overlay_icon(ext: &str, px: u32) -> Option<Thumbnail> {
+    use windows::Win32::UI::Shell::{
+        ASSOCSTR_APPICONREFERENCE, ASSOCSTR_DEFAULTICON, ASSOCSTR_EXECUTABLE,
+    };
+    let _com = Com::init().ok()?;
+    if let Some(overlay) = type_overlay_reference(ext) {
+        let reference = overlay?;
+        if let Some(icon) = load_icon_reference(&reference, px) {
+            return Some(icon);
+        }
+    }
+    if let Some(reference) = association_string(ext, ASSOCSTR_APPICONREFERENCE)
+        && let Some(icon) = load_icon_reference(&reference, px)
+    {
+        return Some(icon);
+    }
+    if let Some(reference) = association_string(ext, ASSOCSTR_DEFAULTICON)
+        && let Some(icon) = load_icon_reference(&reference, px)
+    {
+        return Some(icon);
+    }
+    if let Some(exe) = association_string(ext, ASSOCSTR_EXECUTABLE) {
+        let exe = exe.trim().trim_matches('"');
+        let path = Path::new(exe);
+        if !is_file_explorer(path) {
+            return resource_icon(path, 0, px);
+        }
+    }
+    None
 }
 
 /// The app is File Explorer itself (its compressed folders open .zip, and on recent Windows .7z

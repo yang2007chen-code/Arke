@@ -580,6 +580,8 @@ pub(crate) struct HomePage {
     said: Option<String>,
     /// Every part is hidden (as of the last frame): the page says so and offers the setting.
     nothing_shown: bool,
+    /// Opened from "This PC" in the sidebar: show drives (and network), hiding Favorites & Recent.
+    this_pc_only: bool,
 }
 
 impl EventEmitter<HomeEvent> for HomePage {}
@@ -740,6 +742,7 @@ impl HomePage {
             cards_origin: None,
             said: None,
             nothing_shown: false,
+            this_pc_only: false,
         };
         this.reload(cx);
         this
@@ -766,6 +769,14 @@ impl HomePage {
     /// list, and a drag resting on a card opens the folder in it.
     pub(crate) fn set_drop_tab(&mut self, tab: crate::spring::Target) {
         self.drop_tab = Some(tab);
+    }
+
+    /// Switches between full Home view and Windows-style "This PC" drives-only view.
+    pub(crate) fn set_this_pc_only(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.this_pc_only != on {
+            self.this_pc_only = on;
+            cx.notify();
+        }
     }
 
     /// Typing in Home's box hands the text on to the tab's search (the workspace does that);
@@ -2065,12 +2076,16 @@ impl Render for HomePage {
         // (#323) are hidden here too (#539, #584), collapsed is not.
         let (favorites_shown, drives_shown, network_shown, recent_wanted) = {
             let settings = &SettingsStore::global(cx).read(cx).settings;
-            (
-                settings.home_shows(HomePart::Favorites),
-                settings.home_shows(HomePart::Drives),
-                settings.home_shows(HomePart::Network),
-                settings.home_shows(HomePart::Recent),
-            )
+            if self.this_pc_only {
+                (false, true, settings.home_shows(HomePart::Network), false)
+            } else {
+                (
+                    settings.home_shows(HomePart::Favorites),
+                    settings.home_shows(HomePart::Drives),
+                    settings.home_shows(HomePart::Network),
+                    settings.home_shows(HomePart::Recent),
+                )
+            }
         };
         let show_recent = self.show_recent && recent_wanted;
         self.nothing_shown = !(favorites_shown || drives_shown || network_shown || show_recent);
