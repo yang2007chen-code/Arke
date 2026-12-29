@@ -62,7 +62,9 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let bar = if self.display.bar.nav_in_pane(marks::on()) {
+        let bar = if self.display.search_in_path && !marks::on() {
+            self.render_win11_bars(window, cx)
+        } else if self.display.bar.nav_in_pane(marks::on()) {
             let held = self.toolbar.focus.is_focused(window);
             self.toolbar
                 .begin_lead(held, held && window.last_input_was_keyboard());

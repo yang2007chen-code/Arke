@@ -112,7 +112,10 @@ impl Explorer {
                 }),
             )
             .w_full()
-            .map(|d| Self::search_box_presses(d, collapsed, summary, !in_path, cx))
+            .map(|d| {
+                let moves_window = !in_path && !self.display.search_in_path;
+                Self::search_box_presses(d, collapsed, summary, moves_window, cx)
+            })
             .overflow_hidden()
             .when(collapsed, |d| {
                 d.tooltip_below(if self.query.is_empty() {
@@ -256,7 +259,7 @@ impl Explorer {
 
     /// Whether "New folder" is drawn, with or without a selection (#2385). Apart from paste, so
     /// the selection's row doesn't ask the clipboard.
-    fn can_new_folder(&self) -> bool {
+    pub(in crate::explorer) fn can_new_folder(&self) -> bool {
         let takes = self.device_allows_here().is_none_or(|allows| allows.create);
         let fixed = self
             .display_path()
@@ -365,6 +368,276 @@ impl Explorer {
             .children(self.render_compare_chip(cx))
             .children(self.extract_button(compact, cx))
             .children(buttons)
+    }
+
+    /// Row 3 of the Windows 11 layout: dedicated Command Bar matching native File Explorer
+    /// (`+ 新建 ∨ | 剪切 复制 粘贴 重命名 删除 | 排序 ∨  查看 ∨  ⋯ ... 详细信息`).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "renders the fixed Windows 11 command bar groups in order"
+    )]
+    pub(in crate::explorer) fn render_win11_command_bar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let bar = &self.display.bar;
+        let show_labels =
+            !self.pane.split && self.measured.bar_width >= theme::scaled_px(640.);
+        let can_new = self.can_new_folder();
+        let has_sel = !self.selection.is_empty();
+        let editable_dir = self.lists_a_folder() && !self.in_fixed_archive();
+        let allows = self.device_allows_here();
+        let can_cut = has_sel && editable_dir && allows.is_none_or(|a| a.delete);
+        let can_copy = has_sel && !self.search.mode;
+        let can_paste = self.lists_a_folder() && self.can_paste_here();
+        let can_rename =
+            self.selection.len() == 1 && editable_dir && allows.is_none_or(|a| a.rename);
+        let can_delete = has_sel && editable_dir && allows.is_none_or(|a| a.delete);
+
+        // "+ 新建 ∨" button: opens full Windows ShellNew dropdown (Folder, Shortcut, file types).
+        let new_icon_color = if can_new {
+            theme::text_muted()
+        } else {
+            theme::text_disabled()
+        };
+        let new_text_color = if can_new {
+            theme::text()
+        } else {
+            theme::text_disabled()
+        };
+        let new_btn = div()
+            .id("cmd-new")
+            .debug_selector(|| "cmd-new".to_owned())
+            .a11y_button(t!("menu.new"))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::s_6())
+            .h(theme::h_ctl_sm())
+            .px(theme::s_8())
+            .rounded(theme::r_8())
+            .when(can_new, |d| {
+                d.cursor_pointer()
+                    .hover(|s| s.bg(theme::wash()))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            let pos = gpui::point(e.position.x, e.position.y + theme::s_12());
+                            this.open_new_menu(pos, window, cx);
+                        }),
+                    )
+                    .toolbar_menu("cmd-new", {
+                        let this = cx.entity().downgrade();
+                        move |window, cx| {
+                            let at = gpui::point(theme::sidebar_width() + theme::s_16(), theme::h_bar() + theme::h_ctx() * 2.);
+                            let _ = this.update(cx, |this, cx| this.open_new_menu(at, window, cx));
+                        }
+                    })
+            })
+            .child(
+                svg()
+                    .path(Icon::Plus.path())
+                    .size(theme::icon())
+                    .flex_none()
+                    .text_color(new_icon_color),
+            )
+            .when(show_labels, |d| {
+                d.child(
+                    div()
+                        .text_size(theme::fs_12())
+                        .text_color(new_text_color)
+                        .child(t!("menu.new").into_owned()),
+                )
+            })
+            .child(
+                svg()
+                    .path(Icon::ChevronRight.path())
+                    .size(theme::icon_sm())
+                    .flex_none()
+                    .text_color(new_icon_color)
+                    .with_transformation(gpui::Transformation::rotate(gpui::radians(
+                        std::f32::consts::FRAC_PI_2,
+                    ))),
+            )
+            .tooltip_below(crate::commands::with_key(t!("ctx.new_folder"), "new_folder", cx));
+
+        let cmd_icon = |id: &'static str,
+                        icon: Icon,
+                        tip: SharedString,
+                        danger: bool,
+                        enabled: bool,
+                        on_click: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>| {
+            crate::components::IconButton::new(id, icon, tip.clone())
+                .size(crate::components::IconButtonSize::Medium)
+                .quiet()
+                .danger(danger)
+                .disabled(!enabled)
+                .into_div()
+                .when(enabled, |d| d.toolbar_button(id, on_click))
+                .tooltip_below(tip)
+        };
+
+        let cut_btn = cmd_icon(
+            "cmd-cut",
+            Icon::Cut,
+            SharedString::from(crate::commands::with_key(t!("sel.cut"), "cut", cx)),
+            false,
+            can_cut,
+            Box::new(cx.listener(|this, _: &ClickEvent, w, cx| this.cut_files(&CutFiles, w, cx))),
+        );
+        let copy_btn = cmd_icon(
+            "cmd-copy",
+            Icon::Copy,
+            SharedString::from(crate::commands::with_key(t!("sel.copy"), "copy", cx)),
+            false,
+            can_copy,
+            Box::new(cx.listener(|this, _: &ClickEvent, w, cx| this.copy_files(&CopyFiles, w, cx))),
+        );
+        let paste_btn = cmd_icon(
+            "cmd-paste",
+            Icon::Paste,
+            SharedString::from(crate::commands::with_key(t!("ctx.paste"), "paste", cx)),
+            false,
+            can_paste,
+            Box::new(cx.listener(|this, _: &ClickEvent, w, cx| {
+                this.paste_files(&PasteFiles, w, cx);
+            })),
+        );
+        let rename_btn = cmd_icon(
+            "cmd-rename",
+            Icon::Rename,
+            SharedString::from(crate::commands::with_key(t!("sel.rename"), "rename", cx)),
+            false,
+            can_rename,
+            Box::new(cx.listener(|this, _: &ClickEvent, w, cx| {
+                this.rename_file(&RenameFile, w, cx);
+            })),
+        );
+        let delete_btn = cmd_icon(
+            "cmd-delete",
+            Icon::Trash,
+            SharedString::from(crate::commands::with_key(t!("sel.delete"), "delete", cx)),
+            true,
+            can_delete,
+            Box::new(cx.listener(Self::delete_clicked)),
+        );
+
+        let peer_actions = (!self.search.mode && has_sel)
+            .then(|| self.render_peer_actions(show_labels, (true, true), false, cx))
+            .flatten();
+
+        let preview_on = self.display.preview_pane;
+        let preview_tip = match crate::commands::key_now("quick_look", cx) {
+            Some(shortcut) => t!("ctx.preview", shortcut = shortcut).into_owned(),
+            None => t!("settings.preview").into_owned(),
+        };
+        let preview_btn = div()
+            .id("cmd-preview")
+            .debug_selector(|| "cmd-preview".to_owned())
+            .a11y_button(preview_tip.clone())
+            .aria_toggled(crate::a11y::toggled(preview_on))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::s_6())
+            .h(theme::h_ctl_sm())
+            .px(theme::s_8())
+            .rounded(theme::r_8())
+            .cursor_pointer()
+            .when(preview_on, |d| d.bg(theme::wash_strong()))
+            .when(!preview_on, |d| d.hover(|s| s.bg(theme::wash())))
+            .child(
+                svg()
+                    .path(Icon::Preview.path())
+                    .size(theme::icon())
+                    .flex_none()
+                    .text_color(if preview_on {
+                        theme::text()
+                    } else {
+                        theme::text_muted()
+                    }),
+            )
+            .when(show_labels, |d| {
+                d.child(
+                    div()
+                        .text_size(theme::fs_12())
+                        .text_color(theme::text())
+                        .child(t!("ctx.view_details").into_owned()),
+                )
+            })
+            .toolbar_button(
+                "cmd-preview",
+                cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    crate::settings::SettingsStore::global(cx)
+                        .update(cx, |s, cx| s.update(|st| st.preview_pane = !preview_on, cx));
+                }),
+            )
+            .tooltip_below(preview_tip);
+
+        let split_btn = bar.shows(Item::Split).then(|| {
+            let pane = cx.entity().downgrade();
+            let place = DropPlace::new(DropTarget::Split, Self::drop_tab(cx))
+                .key("split-button")
+                .on_add(move |added, _, cx| {
+                    if let Added::Beside(folders) = added {
+                        let _ = pane.update(cx, |_, cx| {
+                            cx.emit(ExplorerEvent::OpenBeside { folders });
+                        });
+                    }
+                });
+            split_button(
+                self.pane.beside,
+                place,
+                cx.listener(|_, _: &ClickEvent, _, cx| {
+                    cx.emit(ExplorerEvent::ToggleSplit);
+                }),
+                cx,
+            )
+        });
+
+        let mut row = div()
+            .id("win11-command-bar")
+            .debug_selector(|| "win11-command-bar".to_owned())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::s_4())
+            .h(theme::h_ctx())
+            .pl(theme::s_8())
+            .pr(theme::s_12())
+            .border_b_1()
+            .border_color(theme::line())
+            .child(new_btn)
+            .children(self.extract_button(!show_labels, cx))
+            .children(self.render_compare_chip(cx))
+            .child(vertical_divider())
+            .child(cut_btn)
+            .child(copy_btn)
+            .child(paste_btn)
+            .child(rename_btn)
+            .child(delete_btn)
+            .children(peer_actions)
+            .child(vertical_divider());
+
+        if !self.search.mode {
+            row = row.child(self.render_sort_options_bar(show_labels, true, window, cx));
+        }
+        row = row
+            .child(self.render_view_options_bar(show_labels, true, window, cx))
+            .child(more_button("cmd-more", cx))
+            .child(div().flex_1().min_w_0());
+
+        if self.pane.pair_toggles {
+            if self.pane.syncable && bar.shows(Item::Sync) {
+                row = row.child(self.render_sync_toggle(cx));
+            }
+            if bar.shows(Item::Compare) {
+                row = row.child(self.render_compare_toggle(cx));
+            }
+        }
+        row.children(split_btn).child(preview_btn).into_any_element()
     }
 
     /// View tools: sort, details/icons/columns with the view options flyout, synchronized

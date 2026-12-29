@@ -45,7 +45,7 @@ use gpui::{
 use super::layout::{self, SearchBox};
 use super::scope::Scope;
 use super::toolbar::ToolbarKeys;
-use super::{Explorer, ExplorerEvent, FocusFilter, GoUp};
+use super::{Explorer, ExplorerEvent, FocusFilter, GoBack, GoForward, GoUp, Refresh};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::chrome::ChromeExt as _;
@@ -596,6 +596,147 @@ impl Explorer {
 
     // ───────────────────────── Pane row ─────────────────────────
 
+    /// Windows 11-style two-row pane header (under the Row 1 title/tab bar):
+    /// - Row 2: `← → ↑ ↻` navigation + full-width address bar + dedicated always-visible search box
+    /// - Row 3: native Command Bar (`+ 新建 ∨ | 剪切 复制 粘贴 重命名 删除 | 排序 ∨ 查看 ∨ ⋯ ... 详细信息`)
+    pub(super) fn render_win11_bars(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.path_bar.home = None;
+        self.path_bar.set_ahead(None);
+        let can_up = self.can_go_up(cx);
+        let (can_back, can_forward, can_refresh) = self.nav_state();
+        self.row_fold.row = None;
+        self.note_path_mode(None);
+        let held = self.toolbar.focus.is_focused(window);
+        self.toolbar
+            .begin(held, held && window.last_input_was_keyboard());
+        let history = |back: bool| {
+            cx.listener(move |_, e: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                cx.emit(ExplorerEvent::HistoryMenu {
+                    back,
+                    position: e.position,
+                });
+            })
+        };
+        let back = div()
+            .flex_none()
+            .on_mouse_down(MouseButton::Right, history(true))
+            .child(super::ghost_button(
+                "back",
+                Icon::ArrowLeft,
+                can_back,
+                crate::commands::with_key(t!("nav.back"), "go_back", cx),
+                cx.listener(|this, _: &ClickEvent, w, cx| this.go_back(&GoBack, w, cx)),
+            ));
+        let forward = div()
+            .flex_none()
+            .on_mouse_down(MouseButton::Right, history(false))
+            .child(super::ghost_button(
+                "forward",
+                Icon::ArrowRight,
+                can_forward,
+                crate::commands::with_key(t!("nav.forward"), "go_forward", cx),
+                cx.listener(|this, _: &ClickEvent, w, cx| this.go_forward(&GoForward, w, cx)),
+            ));
+        let up = super::ghost_button(
+            "up",
+            Icon::ArrowUp,
+            can_up,
+            crate::commands::with_key(t!("nav.up"), "go_up", cx),
+            cx.listener(|this, _: &ClickEvent, w, cx| this.go_up(&GoUp, w, cx)),
+        );
+        let refresh = super::view::buttons::ghost_button_signal(
+            "refresh",
+            Icon::Refresh,
+            self.refresh_tinted(),
+            can_refresh,
+            crate::commands::with_key(t!("nav.refresh"), "refresh", cx),
+            cx.listener(|this, _: &ClickEvent, w, cx| this.refresh(&Refresh, w, cx)),
+        );
+        let slot = self.path_bar.room();
+        let compact = slot > px(0.) && slot < path_compact_below();
+        let path = self.render_path_slot(compact, false, window, cx);
+        let path_box = self
+            .pane
+            .active
+            .then(|| cx.default_global::<PathBoxSlot>().clone());
+        let search_w = if self.pane.split || self.measured.bar_width < theme::scaled_px(760.) {
+            theme::scaled_px(180.)
+        } else {
+            theme::scaled_px(260.)
+        };
+        let search_state = self.search_box_state(window, cx);
+        self.sync_search_placeholder(search_w, window, cx);
+        let search_box = self.render_filter_box(search_state, search_w, false, window, cx);
+
+        let nav_row = div()
+            .id("win11-nav-row")
+            .debug_selector(|| "pane-row".to_owned())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::s_4())
+            .h(theme::h_ctx())
+            .pl(theme::s_8())
+            .pr(theme::s_12())
+            .border_b_1()
+            .border_color(theme::line())
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(theme::s_2())
+                    .child(back)
+                    .child(forward)
+                    .child(up)
+                    .child(refresh),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_w(if self.pane.split {
+                        path_min_split()
+                    } else {
+                        path_min()
+                    })
+                    .h_full()
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .children(path_box.as_ref().map(|slot| measure(&slot.path)))
+                    .child(path),
+            )
+            .child(search_box);
+
+        let cmd_row = self.render_win11_command_bar(window, cx);
+        if self.toolbar.end() {
+            window.request_animation_frame();
+        }
+        let this = cx.entity().downgrade();
+        div()
+            .id("pane-row")
+            .a11y(gpui::Role::Toolbar, t!("a11y.toolbar"))
+            .when(held, |d| {
+                d.key_context("Toolbar")
+                    .track_focus(&self.toolbar.focus)
+                    .on_key_down(cx.listener(Self::toolbar_key))
+                    .on_click(move |event, window, cx| {
+                        ToolbarKeys::press(&this, |pane| &pane.toolbar, event, window, cx);
+                    })
+            })
+            .flex()
+            .flex_col()
+            .flex_none()
+            .child(nav_row)
+            .child(cmd_row)
+            .into_any_element()
+    }
+
     /// The pane's first row: Up, the path bar, the folder's or the selection's buttons, and the
     /// view buttons. What the pane is searched for is the search box's (`search_tokens.rs`).
     pub(super) fn render_pane_row(
@@ -727,6 +868,74 @@ impl Explorer {
             |_, _, _| {},
         )
         .into_any_element();
+        if self.display.search_in_path && !crate::layout::marks::on() {
+            let (can_back, can_forward, can_refresh) = self.nav_state();
+            let history = |back: bool| {
+                cx.listener(move |_, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(ExplorerEvent::HistoryMenu {
+                        back,
+                        position: e.position,
+                    });
+                })
+            };
+            let back = div()
+                .flex_none()
+                .on_mouse_down(MouseButton::Right, history(true))
+                .child(super::ghost_button(
+                    "back",
+                    Icon::ArrowLeft,
+                    can_back,
+                    crate::commands::with_key(t!("nav.back"), "go_back", cx),
+                    cx.listener(|this, _: &ClickEvent, w, cx| this.go_back(&GoBack, w, cx)),
+                ));
+            let forward = div()
+                .flex_none()
+                .on_mouse_down(MouseButton::Right, history(false))
+                .child(super::ghost_button(
+                    "forward",
+                    Icon::ArrowRight,
+                    can_forward,
+                    crate::commands::with_key(t!("nav.forward"), "go_forward", cx),
+                    cx.listener(|this, _: &ClickEvent, w, cx| this.go_forward(&GoForward, w, cx)),
+                ));
+            let refresh = super::view::buttons::ghost_button_signal(
+                "refresh",
+                Icon::Refresh,
+                self.refresh_tinted(),
+                can_refresh,
+                crate::commands::with_key(t!("nav.refresh"), "refresh", cx),
+                cx.listener(|this, _: &ClickEvent, w, cx| this.refresh(&Refresh, w, cx)),
+            );
+            return div()
+                .id("home-path-row")
+                .debug_selector(|| "home-path-row".to_owned())
+                .a11y(gpui::Role::Toolbar, t!("a11y.toolbar"))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(theme::s_4())
+                .h(theme::h_ctx())
+                .pl(theme::s_8())
+                .pr(theme::s_12())
+                .border_b_1()
+                .border_color(theme::line())
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(theme::s_2())
+                        .child(back)
+                        .child(forward)
+                        .child(up)
+                        .child(refresh),
+                )
+                .child(div().flex().flex_1().min_w(path_min()).h_full().child(path))
+                .children(search.map(|s| div().flex_none().w(theme::scaled_px(260.)).child(s)))
+                .children(overlays)
+                .into_any_element();
+        }
         // The navigation group where a folder's pane bar has it (moved there, or there because
         // the sidebar isn't drawn): Back steps through the pane's history, Home included, as
         // Alt+Left does here. Not while the layout editor is open, which arranges the pane bar.
@@ -778,13 +987,8 @@ impl Explorer {
     /// module docs). It does while the search has the keyboard (its magnifier, Ctrl+F and the
     /// other keys that search put it there) or holds a query; not while the path is being typed.
     /// Left with nothing in it, it goes back to the path.
-    fn path_shows_search(&self, window: &Window, cx: &gpui::App) -> bool {
-        if !self.display.search_in_path || self.path_bar.editing {
-            return false;
-        }
-        let in_use = self.search_box_state(window, cx) == SearchBox::Typing
-            || self.filter_input.read(cx).menu_open();
-        in_use || self.search_held()
+    fn path_shows_search(&self, _window: &Window, _cx: &gpui::App) -> bool {
+        false
     }
 
     /// Records what the path box shows this frame (`search`, or the path) and, when that just

@@ -49,8 +49,8 @@ use gpui::{
 use super::Explorer;
 use super::sort_flyout::{
     ChoiceRow, FLYOUT_W, FlyoutChoice, Looks, SORT_BUTTON, Track, around_rows, column_track,
-    columns_width, direction_track, heading, panel_width, sort_control, sort_dialog, sort_heading,
-    step_beside, step_rows, surface, wide_track,
+    columns_width, direction_track, heading, panel_width, sort_control, sort_control_labeled,
+    sort_dialog, sort_heading, step_beside, step_rows, surface, wide_track,
 };
 use super::toolbar::{Choice, Mark};
 use crate::a11y::A11yExt as _;
@@ -619,6 +619,34 @@ impl Explorer {
             },
             Self::toggle_sort_options_by_key,
             panel,
+            window,
+            cx,
+        )
+    }
+
+    /// Sort button for the Windows 11 command bar: optional "排序" label and left-aligned flyout.
+    pub(in crate::explorer) fn render_sort_options_bar(
+        &self,
+        show_label: bool,
+        left_align: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let options = &self.sort_options;
+        let panel = (options.open || options.closing.is_some())
+            .then(|| self.sort_options_panel(window, cx).into_any_element());
+        let text = show_label.then(|| t!("view.sort").into_owned());
+        sort_control_labeled(
+            self.sort.ascending,
+            (options.open, options.closing.as_ref()),
+            |this: &mut Self, window, cx| {
+                this.toggle_sort_options(cx);
+                this.flyout_return(SORT_BUTTON, window, cx);
+            },
+            Self::toggle_sort_options_by_key,
+            panel,
+            text.as_deref(),
+            left_align,
             window,
             cx,
         )

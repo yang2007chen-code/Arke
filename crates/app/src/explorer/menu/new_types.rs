@@ -130,7 +130,10 @@ impl ContextMenu {
         if self.new_list.is_none() {
             return;
         }
-        let Some(at) = self.entries.iter().position(|e| {
+        let mut rows = new_rows(list);
+        super::show_keys(&mut rows, cx);
+        let count = rows.len();
+        if let Some(at) = self.entries.iter().position(|e| {
             matches!(
                 e,
                 MenuEntry::Submenu {
@@ -139,17 +142,20 @@ impl ContextMenu {
                     ..
                 }
             )
-        }) else {
+        }) {
+            if let Some(MenuEntry::Submenu { children, .. }) = self.entries.get_mut(at) {
+                *children = rows;
+            }
+            self.new_list = Some(list.clone());
+            if self.open.as_slice() == [at] && self.highlighted.is_some_and(|h| h >= count) {
+                self.highlighted = None;
+            }
             return;
-        };
-        let mut rows = new_rows(list);
-        super::show_keys(&mut rows, cx);
-        let count = rows.len();
-        if let Some(MenuEntry::Submenu { children, .. }) = self.entries.get_mut(at) {
-            *children = rows;
         }
+        // Standalone "+ New" dropdown menu from the Windows 11 command bar.
+        self.entries = rows;
         self.new_list = Some(list.clone());
-        if self.open.as_slice() == [at] && self.highlighted.is_some_and(|h| h >= count) {
+        if self.highlighted.is_some_and(|h| h >= count) {
             self.highlighted = None;
         }
     }

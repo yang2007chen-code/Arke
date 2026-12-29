@@ -552,6 +552,9 @@ const DEVICE_PX: u32 = 384;
 /// that videos may show in (#1001); 2 has the type of a file where there is no picture (#2185); 3
 /// has images only Windows decodes, where that type was shown (#2868).
 const FOLDER_PICTURES_LAYOUT: u64 = 3;
+/// Distinct cache tag for Windows Shell folder thumbnails (yellow folder with tucked icons/photos)
+/// so switching between system icons and Arke icons never collides in the disk cache.
+const FOLDER_PICTURES_SYSTEM_LAYOUT: u64 = 104;
 
 /// Added to the size in the key of a picture that Windows' thumbnail providers made (not of a
 /// video or music: those have no transparency), above any real file size: up to 0.14.1 a see-through
@@ -733,7 +736,6 @@ impl MediaKey {
     /// None with the system's icons, which have no front for them to be tucked behind.
     pub(crate) fn shows_pictures(entry: &Entry) -> bool {
         entry.kind == arke_core::EntryKind::Dir
-            && !system_look::is_on()
             && !entry.is_cloud_placeholder()
             && !crate::localized::may_have_name(entry.attributes)
     }
@@ -944,7 +946,13 @@ impl MediaKey {
             size: match self.kind {
                 // A folder's pictures are kept by the layout of their prints too, so a new one
                 // doesn't show a picture kept on disk in the old one.
-                MediaKind::FolderPictures => FOLDER_PICTURES_LAYOUT,
+                MediaKind::FolderPictures => {
+                    if system_look::is_on() {
+                        FOLDER_PICTURES_SYSTEM_LAYOUT
+                    } else {
+                        FOLDER_PICTURES_LAYOUT
+                    }
+                }
                 MediaKind::Video if !is_clip(&self.path) => self.size | PROVIDER_PICTURE,
                 _ => self.size,
             },
@@ -1289,6 +1297,51 @@ fn folder_pictures(
 
 /// Folders [`folder_pictures`] logged as holding pictures or videos yet showing none this run.
 static FOLDER_PICTURES_LOGGED: arke_core::once::Seen = arke_core::once::Seen::new();
+
+/// Windows' `LocalThumbnailCache` stores some photo-containing folder thumbnails as opaque 24-bit
+/// RGB (`WTSAT_RGB`) over a solid black square. Clear only the black margin connected to the four
+/// outer corners so those folders sit cleanly on translucent glass without black borders.
+fn strip_opaque_black_margin(mut thumb: Thumbnail) -> Thumbnail {
+    let (w, h) = (thumb.width as usize, thumb.height as usize);
+    if w < 4 || h < 4 || thumb.rgba.len() != w * h * 4 {
+        return thumb;
+    }
+    if !thumb.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == u8::MAX) {
+        return thumb;
+    }
+    let is_black = |rgba: &[u8], ix: usize| -> bool {
+        let p = &rgba[ix * 4..ix * 4 + 4];
+        p[0] <= 8 && p[1] <= 8 && p[2] <= 8
+    };
+    let corners = [0, w - 1, (h - 1) * w, h * w - 1];
+    if !corners.iter().all(|&c| is_black(&thumb.rgba, c)) {
+        return thumb;
+    }
+    let mut visited = vec![false; w * h];
+    let mut queue = std::collections::VecDeque::with_capacity(w * 4);
+    for c in corners {
+        visited[c] = true;
+        queue.push_back(c);
+    }
+    while let Some(ix) = queue.pop_front() {
+        let p = &mut thumb.rgba[ix * 4..ix * 4 + 4];
+        *p = [0, 0, 0, 0];
+        let (x, y) = (ix % w, ix / w);
+        let neighbors = [
+            (x > 0).then(|| ix - 1),
+            (x + 1 < w).then(|| ix + 1),
+            (y > 0).then(|| ix - w),
+            (y + 1 < h).then(|| ix + w),
+        ];
+        for n in neighbors.into_iter().flatten() {
+            if !visited[n] && is_black(&thumb.rgba, n) {
+                visited[n] = true;
+                queue.push_back(n);
+            }
+        }
+    }
+    thumb
+}
 
 /// The default apps' icons read this run, by extension and the size asked (#280), for the system
 /// icon loader alone: a badge evicted with the decoded pictures and wanted again is taken from
@@ -1911,10 +1964,30 @@ impl MediaStore {
             // changes) and keeps the plain folder icon, which is what it shows until then.
             let svg = cx.svg_renderer();
             Loader::new("folder-pictures", 2, move |key: &MediaKey| {
+                let mut unavailable = false;
                 let thumb = thumb_cache().load(&key.thumb_key(), || {
                     let (fs, shell) = (fs.as_ref(), shell.as_ref());
-                    folder_pictures(fs, shell, &svg, &turns, &key.path, key.px)
+                    if system_look::is_on() {
+                        match shell.video_thumbnail(&key.path, key.px.max(1)) {
+                            Ok(Some(t)) => Some(strip_opaque_black_margin(t)),
+                            Ok(None) => None,
+                            Err(e) => {
+                                log::info!(
+                                    "system folder thumbnail unavailable for {}: {e}",
+                                    key.path.display()
+                                );
+                                unavailable = true;
+                                None
+                            }
+                        }
+                    } else {
+                        folder_pictures(fs, shell, &svg, &turns, &key.path, key.px)
+                    }
                 });
+                if unavailable {
+                    let _ = tx.send(MediaEvent::Unavailable(key.clone()));
+                    return;
+                }
                 if thumb.is_none() {
                     remember_no_preview(key);
                 }
@@ -2037,6 +2110,7 @@ impl MediaStore {
                 match key.kind {
                     MediaKind::Pdf => self.pdfs.acknowledge(&key),
                     MediaKind::Cloud => self.clouds.acknowledge(&key),
+                    MediaKind::FolderPictures => self.folder_pictures.acknowledge(&key),
                     // A read let go because the thumbnail was no longer wanted.
                     MediaKind::Thumbnail | MediaKind::Preview => self.thumbs.acknowledge(&key),
                     _ => self.videos.acknowledge(&key),

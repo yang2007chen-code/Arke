@@ -1355,9 +1355,9 @@ impl Explorer {
         let tail = current_dir
             .filter(|_| !compact && search_tag.is_none())
             .map(|dir| Self::tail_chevron(dir, tail_open, cx));
-        // Tabs in the title bar: the magnifier at the bar's end turns it into the search box.
-        let magnifier =
-            (self.display.search_in_path && !on_home).then(|| Self::path_search_magnifier(cx));
+        // Tabs in the title bar now show a dedicated Windows 11 search box beside the path bar,
+        // so the path bar stays clean without a duplicate magnifier.
+        let magnifier: Option<AnyElement> = None;
         // The bar fills its slot. Pointed at, its hairline shows, as a text box's at rest; the
         // crumbs light up inside it.
         bar.cursor_text()

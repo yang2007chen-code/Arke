@@ -592,7 +592,13 @@ impl Decoration {
         };
         let visual = match &self.icon {
             ItemIcon::Share => crate::assets::tinted(Icon::NetDrive, icon, theme::text_muted()),
-            ItemIcon::Pictures(pictures) => folder_with_pictures(Arc::clone(pictures), icon),
+            ItemIcon::Pictures(pictures) => {
+                if crate::system_look::is_on() {
+                    file_icon(Arc::clone(pictures), icon)
+                } else {
+                    folder_with_pictures(Arc::clone(pictures), icon)
+                }
+            }
             ItemIcon::Known(kind) => known_visual(entry, *kind, icon),
             ItemIcon::Own(own) => own_visual(Arc::clone(own), image, icon, scale),
             ItemIcon::OwnIcon(own) => file_icon(Arc::clone(own), image),

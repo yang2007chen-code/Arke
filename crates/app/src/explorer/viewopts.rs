@@ -152,15 +152,41 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.render_view_options_inner(in_switcher, false, false, window, cx)
+    }
+
+    /// View options button for the Windows 11 command bar: optional "查看" label and left-aligned
+    /// flyout.
+    pub(in crate::explorer) fn render_view_options_bar(
+        &self,
+        show_label: bool,
+        left_align: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.render_view_options_inner(false, show_label, left_align, window, cx)
+    }
+
+    fn render_view_options_inner(
+        &self,
+        in_switcher: bool,
+        show_label: bool,
+        left_align: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let open = self.view_options.open;
+        let icon_color = if open {
+            theme::text()
+        } else if show_label {
+            theme::text_muted()
+        } else {
+            theme::text_subtle()
+        };
         let chevron = svg()
             .path(Icon::ChevronRight.path())
             .size(theme::icon_sm())
-            .text_color(if open {
-                theme::text()
-            } else {
-                theme::text_subtle()
-            })
+            .text_color(icon_color)
             .with_transformation(gpui::Transformation::rotate(gpui::radians(
                 std::f32::consts::FRAC_PI_2,
             )));
@@ -175,7 +201,7 @@ impl Explorer {
             .flex_none()
             .items_center()
             .justify_center()
-            .gap(theme::s_2())
+            .gap(if show_label { theme::s_6() } else { theme::s_2() })
             .cursor_pointer()
             .when(in_switcher, |d| {
                 d.w(theme::s_20())
@@ -184,14 +210,22 @@ impl Explorer {
             })
             .when(!in_switcher, |d| {
                 d.h(theme::h_ctl_sm())
-                    .px(theme::s_6())
+                    .px(if show_label { theme::s_8() } else { theme::s_6() })
                     .rounded(theme::r_8())
                     .child(
                         svg()
                             .path(view_icon(self.view_mode).path())
                             .size(theme::icon())
-                            .text_color(theme::text_subtle()),
+                            .text_color(icon_color),
                     )
+                    .when(show_label, |d| {
+                        d.child(
+                            div()
+                                .text_size(theme::fs_12())
+                                .text_color(theme::text())
+                                .child(t!("menu.view").into_owned()),
+                        )
+                    })
             })
             .when(open, |d| d.bg(theme::wash_strong()))
             .when(!open, |d| d.hover(|s| s.bg(theme::wash())))
@@ -226,7 +260,9 @@ impl Explorer {
                 0.,
                 -crate::motion::NUDGE,
             );
-            root = root.child(scrim).child(Self::view_options_flyout(panel));
+            root = root
+                .child(scrim)
+                .child(Self::view_options_flyout_aligned(panel, left_align));
         } else if let Some(ghost) = &self.view_options.closing {
             let panel = crate::motion::leave(
                 div().child(self.view_options_panel(window, cx)),
@@ -234,7 +270,7 @@ impl Explorer {
                 0.,
                 -crate::motion::NUDGE,
             );
-            root = root.child(Self::view_options_flyout(panel));
+            root = root.child(Self::view_options_flyout_aligned(panel, left_align));
         }
         root.into_any_element()
     }
@@ -242,19 +278,30 @@ impl Explorer {
     /// The flyout's place under its button, right-aligned and kept inside the window (the sort
     /// flyout's too).
     pub(super) fn view_options_flyout(panel: AnyElement) -> impl IntoElement + use<> {
-        div()
-            .absolute()
-            .top(theme::h_ctl_sm() + theme::s_6())
-            .right_0()
-            .child(
-                deferred(
-                    anchored()
-                        .anchor(gpui::Anchor::TopRight)
-                        .snap_to_window_with_margin(theme::s_8())
-                        .child(panel),
-                )
-                .with_priority(2),
+        Self::view_options_flyout_aligned(panel, false)
+    }
+
+    /// [`Self::view_options_flyout`], anchored on the left when `left_align` is true (used in the
+    /// Windows 11 command bar where Sort and View sit on the left half of the row).
+    pub(in crate::explorer) fn view_options_flyout_aligned(
+        panel: AnyElement,
+        left_align: bool,
+    ) -> impl IntoElement + use<> {
+        let pos = div().absolute().top(theme::h_ctl_sm() + theme::s_6());
+        let pos = if left_align { pos.left_0() } else { pos.right_0() };
+        pos.child(
+            deferred(
+                anchored()
+                    .anchor(if left_align {
+                        gpui::Anchor::TopLeft
+                    } else {
+                        gpui::Anchor::TopRight
+                    })
+                    .snap_to_window_with_margin(theme::s_8())
+                    .child(panel),
             )
+            .with_priority(2),
+        )
     }
 
     fn view_options_panel(

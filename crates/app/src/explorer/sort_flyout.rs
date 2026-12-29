@@ -159,14 +159,35 @@ pub(crate) fn sort_control<V: 'static>(
     window: &Window,
     cx: &Context<V>,
 ) -> AnyElement {
+    sort_control_labeled(ascending, (open, closing), press, by_key, panel, None, false, window, cx)
+}
+
+/// [`sort_control`] with an optional text label (e.g. "排序" in the Windows 11 command bar) and
+/// configurable flyout alignment (`left_align`: anchor under the button's left edge).
+#[expect(clippy::too_many_arguments, reason = "extends sort_control with label and alignment")]
+pub(crate) fn sort_control_labeled<V: 'static>(
+    ascending: bool,
+    (open, closing): (bool, Option<&Leaving<()>>),
+    press: Press<V>,
+    by_key: Press<V>,
+    panel: Option<AnyElement>,
+    label: Option<&str>,
+    left_align: bool,
+    window: &Window,
+    cx: &Context<V>,
+) -> AnyElement {
     // Up for ascending, as the header's arrow.
-    let turn = if ascending {
+    let turn = if label.is_some() {
+        std::f32::consts::FRAC_PI_2
+    } else if ascending {
         -std::f32::consts::FRAC_PI_2
     } else {
         std::f32::consts::FRAC_PI_2
     };
     let color = if open {
         theme::text()
+    } else if label.is_some() {
+        theme::text_muted()
     } else {
         theme::text_subtle()
     };
@@ -185,9 +206,9 @@ pub(crate) fn sort_control<V: 'static>(
         .flex_none()
         .items_center()
         .justify_center()
-        .gap(theme::s_2())
+        .gap(if label.is_some() { theme::s_6() } else { theme::s_2() })
         .h(theme::h_ctl_sm())
-        .px(theme::s_6())
+        .px(if label.is_some() { theme::s_8() } else { theme::s_6() })
         .rounded(theme::r_8())
         .cursor_pointer()
         .when(open, |d| d.bg(theme::wash_strong()))
@@ -199,6 +220,14 @@ pub(crate) fn sort_control<V: 'static>(
                 .flex_none()
                 .text_color(color),
         )
+        .when_some(label, |d, text| {
+            d.child(
+                div()
+                    .text_size(theme::fs_12())
+                    .text_color(theme::text())
+                    .child(text.to_owned()),
+            )
+        })
         .child(arrow)
         // Opens on press, like a menu; the scrim closes it again.
         .on_mouse_down(
@@ -228,7 +257,7 @@ pub(crate) fn sort_control<V: 'static>(
         let scrim = click_away("sort-options-scrim", viewport, close).with_priority(1);
         let panel = crate::motion::appear(panel, "sort-options-appear", 0., -crate::motion::NUDGE);
         root.child(scrim)
-            .child(Explorer::view_options_flyout(panel))
+            .child(Explorer::view_options_flyout_aligned(panel, left_align))
             .into_any_element()
     } else if let Some(ghost) = closing {
         let panel = crate::motion::leave(
@@ -237,7 +266,7 @@ pub(crate) fn sort_control<V: 'static>(
             0.,
             -crate::motion::NUDGE,
         );
-        root.child(Explorer::view_options_flyout(panel))
+        root.child(Explorer::view_options_flyout_aligned(panel, left_align))
             .into_any_element()
     } else {
         root.into_any_element()

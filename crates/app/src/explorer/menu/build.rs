@@ -177,6 +177,40 @@ impl Explorer {
         self.open_context_menu_with(position, extended, window, cx);
     }
 
+    /// Opens a standalone "New" dropdown menu (Folder, Shortcut, and registered `ShellNew` file
+    /// types) at `position`, matching Windows 11 File Explorer's "+ New" command bar button.
+    pub(in crate::explorer) fn open_new_menu(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.can_new_folder() {
+            return;
+        }
+        self.cancel_early_menu();
+        let off_disk = self
+            .display_path()
+            .is_some_and(arke_core::site::off_disk);
+        let list = if off_disk {
+            NewList::default()
+        } else {
+            self.new_list(cx)
+        };
+        let entries = new_rows(&list);
+        let mut menu = ContextMenu::new(
+            position,
+            entries,
+            cx.focus_handle(),
+            Vec::new(),
+            Some(&**cx),
+        );
+        menu.new_list = (!off_disk).then_some(list);
+        window.focus(&menu.focus, cx);
+        self.release_shell_menu();
+        self.show_menu(menu, window, cx);
+    }
+
     fn open_context_menu_with(
         &mut self,
         position: Point<Pixels>,
